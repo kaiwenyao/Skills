@@ -4,8 +4,10 @@
   subs.py search --title "Severance" --zh "人生切割术" --season 2 --episode 1 [--video FILE]
   subs.py fetch  URL [--video FILE]      download + unpack into a temp folder, describe each file
   subs.py save   FILE --lang zh-en (--video VIDEO | --name BASE) [--out DIR]
+
+Video on another machine: add --ssh "root@host -p 22" and give --video as the path on that machine.
 """
-import argparse, hashlib, html, io, json, os, re, shutil, subprocess, sys, tempfile, time, zipfile
+import argparse, hashlib, html, io, json, os, re, shlex, shutil, subprocess, sys, tempfile, time, zipfile
 import urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -68,6 +70,83 @@ def os_key():
         return json.loads(CONFIG.read_text()).get("opensubtitles_api_key")
     except (OSError, ValueError):
         return None
+
+
+# ---------- video, local or over ssh ----------
+
+def ssh_args(spec):
+    """'ssh root@host -p 2222' -> argv. Only plain connection options are accepted."""
+    parts = shlex.split(spec)
+    if parts[:1] == ["ssh"]:
+        parts = parts[1:]
+    opts, host, i = [], None, 0
+    while i < len(parts):
+        x = parts[i]
+        if x in ("-p", "-i", "-l", "-J") and i + 1 < len(parts):
+            opts += [x, parts[i + 1]]
+            i += 2
+            continue
+        if re.fullmatch(r"-p\d+", x):
+            opts.append(x)
+        elif x.startswith("-") or host:
+            raise SubError(f"--ssh 只接受 主机 和 -p / -i / -l / -J，不认识: {x}")
+        else:
+            host = x
+        i += 1
+    if not host:
+        raise SubError("--ssh 缺少主机名")
+    # BatchMode: fail instead of prompting for a password or an unknown host key.
+    return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", *opts, "--", host]
+
+
+def remote(spec, script, *args, data=b""):
+    """Run a POSIX sh script on the other machine; arguments are quoted, never interpolated."""
+    script = 'v=$1; case "$v" in "~/"*) v="$HOME/${v#??}";; esac\n' + script
+    cmd = " ".join(["sh", "-c", shlex.quote(script), "sh", *map(shlex.quote, args)])
+    try:
+        r = subprocess.run(ssh_args(spec) + [cmd], input=data, capture_output=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        raise SubError("SSH 连接超时")
+    if r.returncode == 255:
+        raise SubError("SSH 连不上: " + r.stderr.decode("utf-8", "replace").strip()[-300:])
+    if r.returncode == 44:
+        raise SubError(f"服务器上找不到视频文件: {args[0]}")
+    if r.returncode:
+        raise SubError("服务器上执行失败: " + r.stderr.decode("utf-8", "replace").strip()[-300:])
+    return r.stdout
+
+
+def video_blocks(a):
+    """(size, four 4 KB blocks) used by Shooter's fingerprint."""
+    spots = lambda n: (4096, n // 3 * 2, n // 3, n - 8192)
+    if a.ssh:
+        size = int(remote(a.ssh, '[ -f "$v" ] || exit 44; stat -Lc %s "$v" 2>/dev/null || stat -Lf %z "$v"', a.video))
+        if size < 8192:
+            raise SubError("视频文件太小")
+        b = remote(a.ssh, 'shift; for o; do tail -c "+$((o + 1))" "$v" | head -c 4096; done', a.video, *map(str, spots(size)))
+        return [b[i:i + 4096] for i in range(0, 16384, 4096)]
+    size = os.path.getsize(a.video)
+    if size < 8192:
+        raise SubError("视频文件太小")
+    out = []
+    with open(a.video, "rb") as f:
+        for off in spots(size):
+            f.seek(off)
+            out.append(f.read(4096))
+    return out
+
+
+def video_duration(a):
+    if not a.video:
+        return None
+    probe = ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"]
+    if a.ssh:
+        s = remote(a.ssh, '[ -f "$v" ] || exit 44; PATH="$PATH:/usr/local/bin:/opt/homebrew/bin"; ' + " ".join(probe) + ' "$v" 2>/dev/null || true', a.video).decode()
+    elif os.path.isfile(a.video) and shutil.which("ffprobe"):
+        s = subprocess.run(probe + [a.video], capture_output=True, text=True).stdout
+    else:
+        return None
+    return float(s) if re.fullmatch(r"[\d.]+\s*", s) else None
 
 
 # ---------- search ----------
@@ -221,16 +300,9 @@ def s_opensubtitles(a):
 
 
 def s_shooter(a):
-    if not (a.video and os.path.isfile(a.video)):
-        raise SubError("只能按本地视频文件匹配，这次没有视频文件，跳过")
-    size = os.path.getsize(a.video)
-    if size < 8192:
-        raise SubError("视频文件太小")
-    md5 = []
-    with open(a.video, "rb") as f:
-        for off in (4096, size // 3 * 2, size // 3, size - 8192):
-            f.seek(off)
-            md5.append(hashlib.md5(f.read(4096)).hexdigest())
+    if not a.video or not (a.ssh or os.path.isfile(a.video)):
+        raise SubError("只能按视频文件匹配，这次没有视频文件，跳过")
+    md5 = [hashlib.md5(b).hexdigest() for b in video_blocks(a)]
     out = []
     for lang in ("Chn", "Eng"):
         # Send the fingerprint only; the real file name stays on this computer.
@@ -280,6 +352,8 @@ def cmd_search(a):
                 continue
             if m:
                 c["episode_match"] = True
+            if name != "subtitlecat" and MACHINE.search(f"{c.get('origin', '')} {c.get('title', '')} {c.get('release', '')}"):
+                c["machine"] = True
             good.append(c)
         dropped = len(items) - len(good)
         out["sources"][name] = err or f"{len(good)} 条" + (f"（另有 {dropped} 条季集不符，已去掉）" if dropped else "")
@@ -337,6 +411,10 @@ def cues(s, ext):
     return out
 
 
+MACHINE = re.compile(r"(?i)智能体|自主生成|机器翻译|機器翻譯|机翻|機翻|AI\s*(?:翻译|翻譯|生成|字幕|听译)|"
+                     r"machine[- ]translat|(?:AI|auto)[- ](?:generated|translated)|translated by (?:AI|google|chatgpt|deepl)")
+
+
 def describe(p, duration=None):
     ext = p.suffix.lower()
     d = {"file": str(p), "format": ext[1:]}
@@ -362,6 +440,10 @@ def describe(p, duration=None):
         lang = "en" if en > .2 else "other-latin"
     else:
         lang = "unknown"
+    # Credits sit at the very start or end; looking further in would catch dialogue.
+    credit = next((t for _, t in cs[:4] + cs[-4:] if MACHINE.search(t)), None)
+    if credit or MACHINE.search(p.name):
+        d["machine"] = re.sub(r"\s+", " ", credit or p.name)[:100]
     end = max(e for e, _ in cs)
     d.update(lang=lang, cues=n, last_cue=f"{end // 3600}:{end % 3600 // 60:02d}:{end % 60:02d}",
              sample=[re.sub(r"\s+", " ", t)[:80] for _, t in cs[n // 2: n // 2 + 2]])
@@ -457,20 +539,54 @@ def cmd_fetch(a):
         name = name or urllib.parse.unquote(
             first(r'filename="?([^";]+)', h.get("Content-Disposition") or "") or urllib.parse.urlparse(final).path.split("/")[-1])
         unpack(b, name, out)
-    dur = None
-    if a.video and os.path.isfile(a.video) and shutil.which("ffprobe"):
-        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", a.video],
-                           capture_output=True, text=True)
-        dur = float(r.stdout) if re.fullmatch(r"[\d.]+\s*", r.stdout) else None
+    dur = video_duration(a)
     files = [describe(p, dur) for p in sorted(out.iterdir())]
     if not files:
         raise SubError("压缩包里没有字幕文件")
+    if a.video and dur is None:
+        note = (note or "") + "没能读取视频时长（那台机器上可能没有 ffprobe），请自行判断 last_cue 是否合理。"
     print(json.dumps({**({"note": note} if note else {}), "files": files}, ensure_ascii=False, indent=1))
 
 
 # ---------- save ----------
 
+SAVE_SH = r"""
+out=$2 base=$3 lang=$4 ext=$5
+if [ -n "$v" ]; then
+  [ -f "$v" ] || exit 44
+  [ -n "$out" ] || out=$(dirname -- "$v")
+  if [ -z "$base" ]; then base=$(basename -- "$v"); base=${base%.*}; fi
+fi
+case "$out" in "~/"*) out="$HOME/${out#??}";; esac
+mkdir -p -- "$out" && cd -- "$out" || exit 1
+tmp="./.find-subtitles.$$"
+trap 'rm -f -- "$tmp"' EXIT
+cat > "$tmp" || exit 1
+[ "$(wc -c < "$tmp")" -eq "$6" ] || { echo "传输不完整" >&2; exit 1; }
+n="$base$lang$ext" i=1
+while [ -e "./$n" ]; do
+  if cmp -s -- "$tmp" "./$n"; then printf '%s/%s\n' "$(pwd)" "$n"; exit 0; fi
+  i=$((i + 1)); n="$base.$i$lang$ext"
+done
+mv -- "$tmp" "./$n" && printf '%s/%s\n' "$(pwd)" "$n"
+"""
+
+
+def save_remote(a, src):
+    if not a.video and not (a.out and a.name):
+        raise SubError("存到服务器需要 --video，或者同时给出 --out 和 --name")
+    data = src.read_bytes()
+    base = re.sub(r"[/\x00-\x1f]+", " ", a.name or "").strip(" .")
+    out = remote(a.ssh, SAVE_SH, a.video or "", a.out or "", base, "." + a.lang if a.lang else "",
+                 src.suffix.lower(), str(len(data)), data=data)
+    print(f"{ssh_args(a.ssh)[-1]}:{out.decode('utf-8', 'replace').strip()}")
+
+
 def cmd_save(a):
+    if a.ssh:
+        if Path(a.file).suffix.lower() not in SUB_EXT or not Path(a.file).is_file():
+            raise SubError("不是字幕文件: " + a.file)
+        return save_remote(a, Path(a.file))
     src, video = Path(a.file), Path(a.video).expanduser() if a.video else None
     if video and not video.is_file():
         raise SubError("找不到视频文件: " + a.video)
@@ -515,6 +631,8 @@ def main():
     v.add_argument("--name", help="没有视频文件时的文件名，不含扩展名")
     v.add_argument("--lang", default="", help="zh / zh-Hant / en / zh-en ...")
     v.add_argument("--out", help="用户指定的文件夹；默认视频所在文件夹，没有视频则 ~/Downloads")
+    for x in (s, f, v):
+        x.add_argument("--ssh", help="视频在另一台机器上时的连接方式，如 'root@host -p 2222' 或 ssh 配置里的别名")
     a = p.parse_args()
     if a.cmd == "search" and not (a.title or a.zh):
         p.error("至少给出 --title 或 --zh")

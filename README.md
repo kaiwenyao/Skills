@@ -4,7 +4,7 @@
 
 | Skill | 用途 |
 |---|---|
-| [find-subtitles](find-subtitles/SKILL.md) | 按片名或本地视频查找并下载字幕，默认中英双语 |
+| [find-subtitles](find-subtitles/SKILL.md) | 按片名、本地视频或 SSH 服务器上的视频查找并下载字幕，默认中英双语 |
 
 ## 安装
 
