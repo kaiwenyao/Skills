@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: movie-default-language
+expected_outcome: |
+  保存了《沙丘2》(Dune: Part Two, 2024) 的字幕，内容不是 2021 年的第一部；保存的字幕是简体中英双语合一的文件；文件保存在 ~/Downloads，文件名包含片名和语言后缀；回复说明了字幕适配的视频版本

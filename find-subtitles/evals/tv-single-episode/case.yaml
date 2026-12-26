@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: tv-single-episode
+expected_outcome: |
+  保存的字幕是 Severance S02E01 的，不是其他集；文件保存在当前文件夹的 subs 子文件夹里，而不是 ~/Downloads；保存的字幕是中英双语；回复说明了哪些来源没有查成
