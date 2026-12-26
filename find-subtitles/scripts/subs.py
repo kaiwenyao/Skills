@@ -32,7 +32,7 @@ def http(url, data=None, headers=None, retry=True):
     url = q(url, safe=":/?&=%+@,;~!$'()*#[]")
     req = urllib.request.Request(url, data=data, headers={"User-Agent": UA, **(headers or {})})
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+        with urllib.request.urlopen(req, timeout=12 if retry else TIMEOUT) as r:
             body = r.read(MAX_BYTES + 1)
             if len(body) > MAX_BYTES:
                 raise SubError("文件超过 50 MB，不像字幕，已放弃")
@@ -42,7 +42,9 @@ def http(url, data=None, headers=None, retry=True):
             time.sleep(3)
             return http(url, data, headers, retry=False)
         raise SubError(f"HTTP {e.code}")
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
+    except OSError as e:   # URLError and TimeoutError are both OSErrors
+        if retry and isinstance(getattr(e, "reason", e), TimeoutError):   # sites stall now and then
+            return http(url, data, headers, retry=False)
         raise SubError(f"连接失败: {getattr(e, 'reason', e)}")
 
 
