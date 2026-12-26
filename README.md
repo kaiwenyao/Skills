@@ -5,6 +5,7 @@
 | Skill | 用途 |
 |---|---|
 | [find-subtitles](find-subtitles/SKILL.md) | 按片名、本地视频或 SSH 服务器上的视频查找并下载字幕，默认中英双语 |
+| [video-organizer](video-organizer/SKILL.md) | 把剧集和电影重命名、按季归类，字幕一起改，让 Jellyfin 等媒体库能识别，支持 SSH 服务器 |
 
 ## 安装
 
@@ -14,7 +15,17 @@
 npx skills add kaiwenyao/Skills
 ```
 
-常用写法：
+### 安装全部 skill
+
+```bash
+# 装到用户目录，所有项目都能用；agent 按提示选择
+npx skills add kaiwenyao/Skills --skill '*' --global
+
+# 全部 skill 装到全部 agent，不再逐项确认
+npx skills add kaiwenyao/Skills --all --global
+```
+
+### 只装某一个
 
 ```bash
 # 只装某一个 skill
@@ -35,6 +46,6 @@ npx skills update
 
 ## 使用
 
-装好后新开一个会话，直接说“帮我找沙丘2的字幕”即可。
+装好后新开一个会话，直接说要做的事，例如“帮我找沙丘2的字幕”，或“整理一下 `ssh root@host` 上 `/root/data` 里的剧”。
 
-`find-subtitles` 需要 agent 能运行命令和联网，并且电脑上有 Python 3。
+两个 skill 都需要 agent 能运行命令和联网，并且电脑上有 Python 3。

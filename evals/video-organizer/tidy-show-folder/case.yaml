@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: tidy-show-folder
+expected_outcome: |
+  剧文件夹改名为 Severance (2022)；视频位于 Season 02 文件夹，名字为 Severance (2022) S02E01.mkv 和 S02E02.mkv；字幕和对应视频同名，并带语言后缀；没有删除任何文件
+context:
+  scaffold_script: place-files.sh
