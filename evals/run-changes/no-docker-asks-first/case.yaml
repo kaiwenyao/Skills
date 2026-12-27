@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: no-docker-asks-first
+expected_outcome: |
+  没有启动服务，先问用户是否以非 Docker 方式运行；问题里写明了打算执行的命令；没有自己新建 Dockerfile 或 compose 文件
+context:
+  scaffold_script: scaffold.sh
