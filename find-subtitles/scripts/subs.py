@@ -3,11 +3,13 @@
 
   subs.py search --title "Severance" --zh "人生切割术" --season 2 --episode 1 [--video FILE]
   subs.py fetch  URL [--video FILE]      download + unpack into a temp folder, describe each file
+  subs.py locate (--url LINK | --path "/page/path") [--see "a file name on the page"] [--ssh HOST]
+                                         turn a path shown by a web drive into the real folder on the machine
   subs.py save   FILE --lang zh-en (--video VIDEO | --name BASE) [--out DIR]
 
 Video on another machine: add --ssh "root@host -p 22" and give --video as the path on that machine.
 """
-import argparse, hashlib, html, io, json, os, re, shlex, shutil, subprocess, sys, tempfile, time, zipfile
+import argparse, difflib, hashlib, html, io, json, os, re, shlex, shutil, subprocess, sys, tempfile, time, unicodedata, zipfile
 import urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -147,6 +149,227 @@ def video_duration(a):
     else:
         return None
     return float(s) if re.fullmatch(r"[\d.]+\s*", s) else None
+
+
+# ---------- locate: web drive path -> folder on the machine ----------
+
+# Where a drive's root may sit: mount points, folders mapped into containers, and shallow folders.
+# Only the Mounts section of docker inspect is read; its environment section may hold secrets.
+ROOTS_SH = r"""
+T=; command -v timeout >/dev/null 2>&1 && T="timeout 15"
+{
+  if [ -r /proc/mounts ]; then
+    while read -r _ m f _; do
+      case "$f" in proc|sysfs|cgroup*|devpts|tmpfs|devtmpfs|overlay|squashfs|mqueue|securityfs|debugfs|tracefs|pstore|bpf|configfs|fusectl|hugetlbfs|autofs|nsfs|ramfs|binfmt_misc|efivarfs|rpc_pipefs|fuse.lxcfs|fuse.gvfsd-fuse|fuse.portal) continue;; esac
+      printf '%b\n' "$m"
+    done < /proc/mounts
+  fi
+  if command -v docker >/dev/null 2>&1; then
+    ids=$($T docker ps -q 2>/dev/null </dev/null)
+    [ -n "$ids" ] && $T docker inspect -f '{{range .Mounts}}{{println .Source}}{{end}}' $ids 2>/dev/null </dev/null
+  fi
+  printf '%s\n' "$HOME"
+} | while IFS= read -r m; do
+  case "$m" in
+    /run/media/*) ;;
+    ""|/|/etc|/etc/*|/proc|/proc/*|/sys|/sys/*|/dev|/dev/*|/run|/run/*|/boot|/boot/*|/usr|/usr/*) continue;;
+  esac
+  [ -d "$m" ] && printf '%s\0' "$m"
+done
+printf '//\0'   # mounts and mapped folders end here, plain shallow folders follow
+if [ "$(uname)" = Darwin ]; then
+  $T find /Volumes "$HOME" -maxdepth 1 -type d ! -name '.*' ! -name Library -print0 2>/dev/null
+else
+  $T find / -xdev -maxdepth 3 \( -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /usr -o -path /etc -o -path /boot -o -path /bin -o -path /sbin -o -path /lib -o -path '/lib[0-9]*' -o -path /tmp -o -path /var/lib -o -path /var/cache -o -path /snap -o -name '.*' \) -prune -o -type d -print0 2>/dev/null
+fi
+true
+"""
+LIST_SH = r"""
+T=; command -v timeout >/dev/null 2>&1 && T="timeout 45"
+$T xargs -0 sh -c '[ $# -gt 0 ] && find -L "$@" -mindepth 1 -maxdepth 1 -print0 2>/dev/null; true' sh
+true
+"""
+# Second try only: walk deeper, but for a limited time, because a cloud mount answers slowly.
+DEEP_SH = r"""
+T=; command -v timeout >/dev/null 2>&1 && T="timeout 22"
+if [ "$(uname)" = Darwin ]; then
+  find /Volumes -mindepth 2 -maxdepth 6 -name '.*' -prune -o -print0 2>/dev/null
+  find "$HOME" -maxdepth 5 ! -path "$HOME" \( -name '.*' -o -path "$HOME/Library" \) -prune -o -print0 2>/dev/null
+else
+  $T find / -xdev -maxdepth 7 \( -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /usr -o -path /etc -o -path /boot -o -path /bin -o -path /sbin -o -path /lib -o -path '/lib[0-9]*' -o -path /tmp -o -path /var/lib -o -path /var/cache -o -path /snap -o -name '.*' -o -name node_modules \) -prune -o -print0 2>/dev/null
+  $T xargs -0 sh -c '[ $# -gt 0 ] && find "$@" -mindepth 1 -maxdepth 5 -name ".*" -prune -o -print0 2>/dev/null; true' sh
+fi
+true
+"""
+INFO_SH = r"""
+for o; do
+  k=file; [ -d "$o" ] && k=dir; d=$o; [ $k = file ] && d=${o%/*}
+  w=no; [ -w "$d" ] && w=yes
+  i=$(stat -Lc %d:%i "$o" 2>/dev/null || stat -Lf %d:%i "$o" 2>/dev/null)
+  printf '%s %s %s\n' $k $w "$i"
+done
+"""
+
+
+def shell(a, script, *args, data=b""):
+    if a.ssh:
+        return remote(a.ssh, script, *args, data=data)
+    try:
+        return subprocess.run(["sh", "-c", script, "sh", *args], input=data, capture_output=True, timeout=60).stdout
+    except subprocess.TimeoutExpired:
+        raise SubError("查找超时")
+
+
+def names(b):
+    return [x for x in b.decode("utf-8", "surrogateescape").split("\0") if x]
+
+
+def children(a, dirs):
+    out = {d: [] for d in dirs}
+    if dirs:
+        data = "".join(d + "\0" for d in dirs).encode("utf-8", "surrogateescape")
+        for x in names(shell(a, LIST_SH, data=data)):
+            d, _, n = x.rpartition("/")
+            if (d or "/") in out:
+                out[d or "/"].append(n)
+    return out
+
+
+def alike(want, have):
+    """How well a name read off a page fits a real one. Tolerates cut-off names and small misreadings."""
+    if want == have:
+        return 1.0
+    w, h = (unicodedata.normalize("NFKC", unicodedata.normalize("NFC", x)).casefold() for x in (want, have))
+    if w == h:
+        return 0.98
+    cut = re.split(r"\s*(?:…|\.{3,})\s*", w, maxsplit=1)   # NFKC turns … into ...
+    if len(cut) == 2:
+        return 0.9 if len("".join(cut)) >= 3 and len(h) >= len("".join(cut)) and h.startswith(cut[0]) and h.endswith(cut[1]) else 0
+    strip = lambda x: re.sub(r"[\W_]+", "", x)
+    if strip(w) and strip(w) == strip(h):
+        return 0.95
+    # A different number means a different season, episode or year, never a misreading.
+    nums = lambda x: re.findall(r"\d+|[一二三四五六七八九十]", x)
+    ratio = difflib.SequenceMatcher(None, w, h).ratio()
+    return ratio * 0.9 if len(w) >= 5 and ratio >= 0.85 and nums(w) == nums(h) else 0
+
+
+def best(want, have):
+    scored = [(alike(want, n), n) for n in have]
+    top = max((s for s, _ in scored), default=0)
+    return [(s, n) for s, n in scored if s and s == top]
+
+
+def page_paths(url):
+    """Every path a web drive may have put in its address: the path itself, ?dir=/x, #/x, cloudreve://my/x."""
+    u = urllib.parse.urlsplit(url)
+    frag = urllib.parse.urlsplit(u.fragment.lstrip("!"))
+    raw = [u.path, frag.path] + [v for s in (u.query, frag.query) for _, v in urllib.parse.parse_qsl(s)]
+    out = []
+    for i, x in enumerate(raw):
+        x = urllib.parse.unquote(x)
+        if re.search(r"%[0-9A-Fa-f]{2}", x):
+            x = urllib.parse.unquote(x)
+        x = re.sub(r"^[a-z]+://[^/]*", "", x)
+        if i < 2 or "/" in x:
+            out.append(x)
+    return out
+
+
+def match(a, wants, roots, kids):
+    """Folders whose path ends like the page's path. Returns (complete matches, partly matching folders)."""
+    full = lambda d, n: d.rstrip("/") + "/" + n
+    found, partial, live = {}, {}, []
+    for wi, want in enumerate(wants):
+        for d in roots:
+            for i, c in enumerate(want):
+                live += [(full(d, n), wi, i, i + 1, s) for s, n in best(c, kids.get(d, []))]
+    while live:   # one level per round, so a slow cloud mount is only asked about folders that fit
+        nxt = {}
+        for path, wi, start, at, score in live:
+            got = (at - start, score / (at - start))
+            if at == len(wants[wi]):
+                found[path] = max(found.get(path, (0, 0)), got)
+            else:
+                partial[path] = max(partial.get(path, (0, 0)), got)
+                k = (path, wi, at)
+                if k not in nxt or nxt[k][0] > start:
+                    nxt[k] = (start, score)
+        kids.update(children(a, [d for d in dict.fromkeys(k[0] for k in nxt) if d not in kids]))
+        live = [(full(d, n), wi, start, at + 1, score + s) for (d, wi, at), (start, score) in nxt.items()
+                for s, n in best(wants[wi][at], kids[d])]
+    return found, partial
+
+
+def judge(a, wants, roots, kids):
+    found, partial = match(a, wants, roots, kids) if wants else ({d: (0, 0) for d in roots}, {})
+    pool = found or partial
+    if wants:
+        pool = dict(sorted(pool.items(), key=lambda x: (-x[1][0], -x[1][1], len(x[0])))[:300])
+        kids.update(children(a, [d for d in pool if d not in kids]))
+    near = lambda path: kids.get(path) or (kids.get(path.rpartition("/")[0], []) if a.see else [])
+    rows = []
+    for path, (n, score) in pool.items():
+        missing = [s for s in a.see if not best(s, near(path))]
+        if wants or len(missing) < len(a.see):
+            rows.append(dict(path=path, matched=n, score=round(score, 2), seen=len(a.see) - len(missing), missing=missing))
+    rows.sort(key=lambda x: (-x["seen"], -x["matched"], -x["score"], len(x["path"])))
+    rows, out, ids = rows[:12], [], set()
+    if rows:
+        paths = [x["path"] for x in rows]
+        info = shell(a, "shift\n" + INFO_SH, "-", *paths) if a.ssh else shell(a, INFO_SH, *paths)
+        for x, line in zip(rows, info.decode().splitlines()):
+            kind, w, ino = (line.split(" ") + [""])[:3]
+            if ino and ino in ids:   # the same folder reached through a bind mount or a link
+                continue
+            ids.add(ino)
+            ls = sorted(kids.get(x["path"], []))
+            x.update(kind=kind, writable=w == "yes", count=len(ls), entries=ls[:15])
+            out.append(x)
+    rank = lambda x: (x["seen"], x["matched"])
+    # Sure only when nothing else fits as well and there is more to go on than one folder name.
+    sure = bool(found and out and not (a.see and not out[0]["seen"]) and (len(out) == 1 or rank(out[0]) > rank(out[1]))
+                and (out[0]["seen"] or out[0]["matched"] >= 2))
+    return sure, bool(found), out
+
+
+def cmd_locate(a):
+    wants = []
+    for x in [a.path] if a.path else page_paths(a.url or ""):
+        c = [y.strip() for y in re.split(r"/|\\", x) if y.strip() not in ("", ".", "..")]
+        if c and c not in wants:
+            wants.append(c)
+    if not wants and not a.see:
+        raise SubError("链接里没有文件夹路径。请用 --path 写页面上显示的路径，或用 --see 写页面上能看到的文件名")
+    ls = names(shell(a, ROOTS_SH))
+    mounts = ls[:ls.index("//")] if "//" in ls else []
+    roots = list(dict.fromkeys(x for x in ls if x != "//"))[:4000]
+    kids = children(a, roots)
+    sure, exact, out = judge(a, wants, roots, kids)
+    if not sure:
+        data = "".join(d + "\0" for d in dict.fromkeys(mounts)).encode("utf-8", "surrogateescape")
+        try:
+            deep = names(shell(a, DEEP_SH, data=data))
+        except SubError:
+            deep = []
+        more = {}
+        for x in dict.fromkeys(deep):
+            d, _, n = x.rpartition("/")
+            more.setdefault(d or "/", []).append(n)
+        for d, ns in more.items():
+            kids[d] = list(dict.fromkeys(kids.get(d, []) + ns))
+        if more:
+            s2, e2, o2 = judge(a, wants, list(dict.fromkeys(roots + list(more))), kids)
+            if o2 and (e2 or not exact):
+                sure, exact, out = s2, e2, o2
+    res = dict(host=a.ssh or "本机", page=["/" + "/".join(w) for w in wants], sure=sure, candidates=out[:6])
+    if not out:
+        res["note"] = "没找到。可能网盘没有挂载成文件夹（只能在网页里访问），也可能链接里只有编号没有路径。用 --see 加页面上的文件名再试"
+    elif not exact:
+        res["note"] = "只对上了前面一部分路径，后面的没找到；看 entries 里有没有相近的名字"
+    elif not sure:
+        res["note"] = "不能确定是哪一个：用 --see 加几个页面上的文件名再试，还分不清就问用户"
+    print(json.dumps(res, ensure_ascii=False, indent=1).encode("utf-8", "backslashreplace").decode())
 
 
 # ---------- search ----------
@@ -631,13 +854,19 @@ def main():
     v.add_argument("--name", help="没有视频文件时的文件名，不含扩展名")
     v.add_argument("--lang", default="", help="zh / zh-Hant / en / zh-en ...")
     v.add_argument("--out", help="用户指定的文件夹；默认视频所在文件夹，没有视频则 ~/Downloads")
-    for x in (s, f, v):
+    l = sp.add_parser("locate")
+    l.add_argument("--url", help="网盘页面的链接")
+    l.add_argument("--path", help="页面上显示的路径，如 /夸克/剧集/Severance；名字被截断时保留省略号")
+    l.add_argument("--see", action="append", default=[], help="页面上能看到的文件或文件夹名，可重复，用来核实")
+    for x in (s, f, v, l):
         x.add_argument("--ssh", help="视频在另一台机器上时的连接方式，如 'root@host -p 2222' 或 ssh 配置里的别名")
     a = p.parse_args()
     if a.cmd == "search" and not (a.title or a.zh):
         p.error("至少给出 --title 或 --zh")
+    if a.cmd == "locate" and not (a.url or a.path or a.see):
+        p.error("至少给出 --url、--path 或 --see")
     try:
-        {"search": cmd_search, "fetch": cmd_fetch, "save": cmd_save}[a.cmd](a)
+        {"locate": cmd_locate, "search": cmd_search, "fetch": cmd_fetch, "save": cmd_save}[a.cmd](a)
     except SubError as e:
         sys.exit(f"错误: {e}")
 

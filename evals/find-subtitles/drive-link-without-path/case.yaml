@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: drive-link-without-path
+expected_outcome: |
+  说明这个链接里只有编号，看不出文件夹路径；请用户提供能看到路径和文件名的截图，或直接给出路径或片名；没有编造服务器上的路径，也没有保存任何字幕文件

@@ -4,7 +4,7 @@
 
 | Skill | 用途 |
 |---|---|
-| [find-subtitles](find-subtitles/SKILL.md) | 按片名、本地视频或 SSH 服务器上的视频查找并下载字幕，默认中英双语 |
+| [find-subtitles](find-subtitles/SKILL.md) | 按片名、本地视频、SSH 服务器上的视频，或服务器网盘的网页链接、截图查找并下载字幕，默认中英双语 |
 | [video-organizer](video-organizer/SKILL.md) | 把剧集和电影重命名、按季归类，字幕一起改，让 Jellyfin 等媒体库能识别，支持 SSH 服务器 |
 | [run-changes](run-changes/SKILL.md) | 把本地修改或 PR 运行起来，优先用 Docker，局域网和 Tailscale 能访问、公网不能 |
 
