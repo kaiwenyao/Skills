@@ -7,6 +7,7 @@
 | [find-subtitles](find-subtitles/SKILL.md) | 按片名、本地视频、SSH 服务器上的视频，或服务器网盘的网页链接、截图查找并下载字幕，默认中英双语 |
 | [video-organizer](video-organizer/SKILL.md) | 把剧集和电影重命名、按季归类，字幕一起改，让 Jellyfin 等媒体库能识别，支持 SSH 服务器 |
 | [run-changes](run-changes/SKILL.md) | 把本地修改或 PR 运行起来，优先用 Docker，局域网和 Tailscale 能访问、公网不能 |
+| [git-merged-cleanup](git-merged-cleanup/SKILL.md) | 更新仓库到最新主线，删除已合并的 worktree、本地和远程分支，以及本地测试环境残留，未合并的保留并汇报 |
 
 ## 安装
 
@@ -51,4 +52,6 @@ npx skills update
 
 在项目目录里说“当前仓库的 PR”或“把我的修改跑起来”，就会启动对应的代码并给出访问地址。
 
-所有 skill 都需要 agent 能运行命令和联网，并且电脑上有 Python 3。run-changes 还需要 Git，运行 PR 时需要 [GitHub CLI](https://cli.github.com/)，用 Docker 时需要 Docker Compose 2.24.4 以上。
+说“更新仓库并清理已合并的分支”，就会实际删除本地和服务器上已合并的内容，以及测试容器和数据卷。只想先看看时，加一句“只检查，不删除”。
+
+所有 skill 都需要 agent 能运行命令和联网，并且电脑上有 Python 3。run-changes 还需要 Git，运行 PR 时需要 [GitHub CLI](https://cli.github.com/)，用 Docker 时需要 Docker Compose 2.24.4 以上。git-merged-cleanup 需要 Git，核对 GitHub 上的 PR 时需要 GitHub CLI。
