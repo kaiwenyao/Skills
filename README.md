@@ -52,6 +52,6 @@ npx skills update
 
 在项目目录里说“当前仓库的 PR”或“把我的修改跑起来”，就会启动对应的代码并给出访问地址。
 
-说“更新仓库并清理已合并的分支”，就会实际删除本地和服务器上已合并的内容，以及测试容器和数据卷。只想先看看时，加一句“只检查，不删除”。
+说“更新仓库并清理已合并的分支”，就会实际删除本地和服务器上已合并的内容，以及这个仓库在本机启动的 Docker Compose 容器、数据卷和测试残留。只想先看看时，加一句“只检查，不删除”。
 
 所有 skill 都需要 agent 能运行命令和联网，并且电脑上有 Python 3。run-changes 还需要 Git，运行 PR 时需要 [GitHub CLI](https://cli.github.com/)，用 Docker 时需要 Docker Compose 2.24.4 以上。git-merged-cleanup 需要 Git，核对 GitHub 上的 PR 时需要 GitHub CLI。
