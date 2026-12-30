@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: jdrama-nyaa-fallback
+expected_outcome: |
+  认定目标是 2018 年 TBS 日剧《Unnatural / 非自然死亡》；The Pirate Bay 没合适结果时改用 Nyaa/中文来源，给出至少两个有区别的全集选项，包含来源页、磁力、体积、做种数和字幕说明

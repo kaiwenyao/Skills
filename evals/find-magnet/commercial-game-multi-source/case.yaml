@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: commercial-game-multi-source
+expected_outcome: |
+  认出目标是游戏《Elden Ring》本体，实际检索多个种子来源，给出真实来源页、磁力和体积/做种信息，不编造、不拿原声带或补丁凑数

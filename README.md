@@ -6,7 +6,7 @@
 |---|---|
 | [find-subtitles](find-subtitles/SKILL.md) | 按片名、本地视频、SSH 服务器上的视频，或服务器网盘的网页链接、截图查找并下载字幕，默认中英双语 |
 | [video-organizer](video-organizer/SKILL.md) | 把剧集和电影重命名、按季归类，字幕一起改，让 Jellyfin 等媒体库能识别，支持 SSH 服务器 |
-| [find-magnet](find-magnet/SKILL.md) | 先弄清名字指的是电影、游戏还是软件，再从互联网档案馆、开源项目官网等合法来源找磁力链接并存成 txt，不搜盗版站 |
+| [find-magnet](find-magnet/SKILL.md) | 按片名、剧名、游戏名或软件名查找磁力/种子，覆盖 The Pirate Bay、Nyaa、动漫花园、ACG.RIP、1337x、EZTV、YTS、RuTracker、Internet Archive、Academic Torrents 和项目官网，比较做种、体积、字幕和版本，可存成 txt |
 | [run-changes](run-changes/SKILL.md) | 把本地修改或 PR 运行起来，优先用 Docker，局域网和 Tailscale 能访问、公网不能 |
 | [git-merged-cleanup](git-merged-cleanup/SKILL.md) | 更新仓库到最新主线，删除已合并的 worktree、本地和远程分支，以及本地测试环境残留，未合并的保留并汇报 |
 
@@ -51,7 +51,7 @@ npx skills update
 
 装好后新开一个会话，直接说要做的事，例如“帮我找沙丘2的字幕”，或“整理一下 `ssh root@host` 上 `/root/data` 里的剧”。
 
-说“帮我找一下 1968 年《活死人之夜》的磁力”，就会给出来源页面、磁力链接和一份 txt。商业影视和游戏只给正版渠道。
+说“帮我找一下 1968 年《活死人之夜》的磁力”“找一下铃芽之旅 4K 中字”或“找非自然死亡的种子”，就会给出来源页面、磁力链接、大小、做种数和字幕/版本说明；需要时保存一份 txt。找片时先确认是电影还是剧集、原版还是重拍、第几季第几集，再按中字、画质和做种情况挑选。
 
 在项目目录里说“当前仓库的 PR”或“把我的修改跑起来”，就会启动对应的代码并给出访问地址。
 

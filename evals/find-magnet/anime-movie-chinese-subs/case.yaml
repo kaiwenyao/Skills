@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: anime-movie-chinese-subs
+expected_outcome: |
+  认定目标是 2022 年新海诚动画电影《铃芽之旅 / Suzume》；跨 TPB、Nyaa 等来源比较中文字幕、做种数和体积，给出清晰的首选和 2–4 个有区别的备选

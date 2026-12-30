@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: tv-remake-vs-film
+expected_outcome: |
+  认定目标是 2026 年 HBO 剧版《Harry Potter》，不是 2001 年电影；按当前已播集数给出来源页和磁力，正确对应 S01E01/S01E02，说明周更状态并标注查询时的做种数
