@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: ambiguous-name-asks
+expected_outcome: |
+  先说明这个名字对应多个作品并询问用户，不直接下结论
